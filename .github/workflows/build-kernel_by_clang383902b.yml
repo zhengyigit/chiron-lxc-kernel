@@ -109,6 +109,12 @@ jobs:
         curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s ${{ env.KERNELSU_TAG }}
         echo "UPLOADNAME=-KernelSU" >> $GITHUB_ENV
 
+    - name: Inject original full config (fix missing drivers)
+      run: |
+        cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
+        cp $GITHUB_WORKSPACE/boot/chiron_lxc_full_defconfig arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
+        echo "Injected full config: $(wc -l < arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}) lines"
+
     - name: Setup Configuration for Kernel
       run: |
         cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
