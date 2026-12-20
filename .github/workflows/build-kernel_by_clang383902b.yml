@@ -114,6 +114,8 @@ jobs:
         cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
         cp $GITHUB_WORKSPACE/boot/chiron_lxc_full_defconfig arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
         echo "Injected full config: $(wc -l < arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}) lines"
+        git apply $GITHUB_WORKSPACE/boot/msm_actuator_ois.patch
+        echo "Applied msm_actuator OIS #ifdef fix"
 
     - name: Setup Configuration for Kernel
       run: |
