@@ -1,0 +1,12 @@
+--- a/sound/soc/codecs/tfa98xx/tfa98xx.c
++++ b/sound/soc/codecs/tfa98xx/tfa98xx.c
+@@ -3084,8 +3084,7 @@
+ 	int state = -1;
+ 	int id;
+ 
+-	if (tfa98xx->spk_id_gpio_p)
+-		state = spk_id_get_pin_3state(tfa98xx->spk_id_gpio_p);
++	/* spk-id.o not built (CONFIG_MACH_XIAOMI_MSM8998 off); skip pin detection */
+ 
+ 	switch (state) {
+ 	case PIN_PULL_DOWN:
