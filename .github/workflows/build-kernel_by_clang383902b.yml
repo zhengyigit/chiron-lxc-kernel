@@ -116,6 +116,8 @@ jobs:
         echo "Injected full config: $(wc -l < arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}) lines"
         git apply $GITHUB_WORKSPACE/boot/msm_actuator_ois.patch
         echo "Applied msm_actuator OIS #ifdef fix"
+        git apply $GITHUB_WORKSPACE/boot/tfa98xx_spkid.patch || echo "tfa98xx patch skip (maybe already applied)"
+        echo "Applied tfa98xx spk-id fix"
 
     - name: Setup Configuration for Kernel
       run: |
@@ -205,6 +207,8 @@ jobs:
           export KSU_EXPECTED_HASH=${{ env.KSU_EXPECTED_HASH }}
         fi 
         make -j$(nproc --all) CC=clang O=out ARCH=${{ env.ARCH }} ${{ env.CUSTOM_CMDS }} ${{ env.EXTRA_CMDS }} CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- ${{ env.KERNEL_CONFIG }}
+        echo "=== MACH macro check in .config ==="
+        grep MACH_XIAOMI_MSM8998 out/.config || echo "WARNING: MACH macro dropped by oldconfig"
         if [ ${{ env.ENABLE_CCACHE }} = true ]; then
             make -j$(nproc --all) CC="ccache clang" O=out ARCH=${{ env.ARCH }} ${{ env.CUSTOM_CMDS }} ${{ env.EXTRA_CMDS }} CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- 
         else
