@@ -165,6 +165,18 @@ jobs:
         git clone https://github.com/tomxi1997/lxc-docker-support-for-android.git utils
         echo 'source "utils/Kconfig"' >> "Kconfig"
 
+        # ===== 根治 4.4 IPC namespace panic（最干净方案）=====
+        # CONFIG_DOCKER (utils/Kconfig:61) 有 `select POSIX_MQUEUE`，会强制覆盖 defconfig
+        # 里的 `CONFIG_POSIX_MQUEUE=n`，导致 mq_init_ns()->kern_mount_data->sget_userns BUG。
+        # 直接删掉这条 select，让 POSIX_MQUEUE 真正为 n。此时内核走自带的空 stub：
+        #   - mq_init_ns()  = return 0        (ipc_namespace.h:112)
+        #   - mq_clear_sbinfo()/mq_put_mnt() = 空函数 (ipc/util.h:28-29)
+        #   - mq_lock 仍无条件定义 (ipc/msgutil.c:25)，put_ipc_ns 调用均安全
+        # 整条 mqueue 挂载/销毁路径消失，零野指针、零手工补丁。
+        sed -i '/select POSIX_MQUEUE/d' utils/Kconfig
+        echo "=== utils/Kconfig POSIX_MQUEUE after fix ==="
+        grep -n POSIX_MQUEUE utils/Kconfig || echo "no POSIX_MQUEUE select left"
+
         echo "CONFIG_DOCKER=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
 
         sed -i '/CONFIG_ANDROID_PARANOID_NETWORK/d' arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
@@ -178,19 +190,15 @@ jobs:
         awk '/^scm_version\(\)/{print "scm_version() { echo \"\"; }"; skip=1; next} skip && /^\}/{skip=0; next} !skip{print}' scripts/setlocalversion > scripts/setlocalversion.new && mv scripts/setlocalversion.new scripts/setlocalversion
         echo "setlocalversion patched"
 
-        # ===== 根治 4.4 sget_userns BUG（Droidspaces unshare IPC ns 触发 kernel panic）=====
-        # CONFIG_DOCKER (utils/Kconfig) 会 select POSIX_MQUEUE，defconfig 写 n 无效。
-        # 根因（第三次 panic mq_clear_sbinfo+0xc）：create_ipc_ns() 用的是 kmalloc，
-        # 内存不清零；mq_init_ns() 打桩后 ns->mq_mnt 残留垃圾指针，put_ipc_ns()
-        # 里的 mq_clear_sbinfo() 解引用这个野指针 -> Oops BUG 96000045。
-        # 三件套：kzalloc 清零 + mq_* 打桩判空 + put_ipc_ns 彻底跳过 mqueue 销毁。
-        sed -i 's/ns = kmalloc(sizeof(struct ipc_namespace), GFP_KERNEL);/ns = kzalloc(sizeof(struct ipc_namespace), GFP_KERNEL);/' ipc/namespace.c
-        awk '/^int mq_init_ns\(struct ipc_namespace \*ns\)/{print; print "{"; print "return 0; /* DS_IPC_FIX: avoid 4.4 sget_userns BUG on ipc ns unshare */"; getline; next} /^void mq_clear_sbinfo\(struct ipc_namespace \*ns\)/{print; print "{"; print "if (!ns->mq_mnt) return; /* DS_IPC_FIX: mq_mnt is NULL when mq_init_ns skipped mount */"; getline; next} /^void mq_put_mnt\(struct ipc_namespace \*ns\)/{print; print "{"; print "if (!ns->mq_mnt) return; /* DS_IPC_FIX */"; getline; next} {print}' ipc/mqueue.c > ipc/mqueue.c.new && mv ipc/mqueue.c.new ipc/mqueue.c
-        awk '/^void put_ipc_ns\(struct ipc_namespace \*ns\)/{print; print "{"; print "\tif (atomic_dec_and_lock(&ns->count, &mq_lock)) {"; print "\t\tspin_unlock(&mq_lock);"; print "\t\tfree_ipc_ns(ns);"; print "\t}"; print "}"; skip=1; next} skip && /^}/{skip=0; next} skip{next} {print}' ipc/namespace.c > ipc/namespace.c.new && mv ipc/namespace.c.new ipc/namespace.c
-        echo "mq patches applied"
-        grep -A4 -E 'int mq_init_ns|void mq_clear_sbinfo|void mq_put_mnt' ipc/mqueue.c | head -20
-        grep -A8 -E '^void put_ipc_ns' ipc/namespace.c
-        grep -n 'kzalloc(sizeof(struct ipc_namespace)' ipc/namespace.c
+        # ===== 验证 POSIX_MQUEUE 关闭方案（源码保持原生，无手工补丁）=====
+        # 依赖上面 utils/Kconfig 删除 select POSIX_MQUEUE，配合 Setup Configuration
+        # 段 defconfig 的 CONFIG_POSIX_MQUEUE=n。若 select 已删，走内核原生 stub。
+        echo "=== POSIX_MQUEUE config in defconfig ==="
+        grep -n POSIX_MQUEUE arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }} || true
+        echo "=== mqueue native stub paths (no patch needed) ==="
+        grep -n 'static inline int mq_init_ns' include/linux/ipc_namespace.h
+        grep -n 'static inline void mq_clear_sbinfo\|static inline void mq_put_mnt' ipc/util.h
+        grep -n 'DEFINE_SPINLOCK(mq_lock)' ipc/msgutil.c
           
         chmod +x $GITHUB_WORKSPACE/kernel_workspace/android-kernel/utils/runcpatch.sh
         if [ -f $GITHUB_WORKSPACE/kernel_workspace/android-kernel/kernel/cgroup/cgroup.c ]; then
