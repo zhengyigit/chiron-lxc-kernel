@@ -112,6 +112,21 @@ jobs:
     - name: Setup Configuration for Kernel
       run: |
         cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
+        D=arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
+        # ---- add 4 missing Linux capability configs ----
+        # 1. SysV IPC (fio / databases need shmget)
+        sed -i '/CONFIG_SYSVIPC/d' $D; echo "CONFIG_SYSVIPC=y" >> $D
+        sed -i '/CONFIG_SYSVIPC_SYSCTL/d' $D; echo "CONFIG_SYSVIPC_SYSCTL=y" >> $D
+        # 2. devtmpfs (auto /dev nodes with correct SELinux context)
+        sed -i '/CONFIG_DEVTMPFS/d' $D; echo "CONFIG_DEVTMPFS=y" >> $D
+        # 3. fanotify (filesystem-wide access notification)
+        sed -i '/CONFIG_FANOTIFY/d' $D; echo "CONFIG_FANOTIFY=y" >> $D
+        sed -i '/CONFIG_FANOTIFY_ACCESS_PERMISSIONS/d' $D; echo "CONFIG_FANOTIFY_ACCESS_PERMISSIONS=y" >> $D
+        # 4. swap limit (remove Docker 'No swap limit support' warning)
+        sed -i '/CONFIG_MEMCG_SWAP/d' $D; echo "CONFIG_MEMCG_SWAP=y" >> $D
+        sed -i '/CONFIG_MEMCG_SWAP_ENABLED/d' $D; echo "CONFIG_MEMCG_SWAP_ENABLED=y" >> $D
+        echo "=== appended configs ==="
+        tail -20 $D
         if [ ${{ env.ADD_KPROBES_CONFIG }} = true ]; then
             echo "CONFIG_MODULES=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
             echo "CONFIG_KPROBES=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
