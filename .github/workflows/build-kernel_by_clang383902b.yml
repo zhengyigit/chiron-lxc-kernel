@@ -181,7 +181,7 @@ jobs:
         # ===== 根治 4.4 sget_userns BUG（Droidspaces unshare IPC ns 触发 kernel panic）=====
         # CONFIG_DOCKER (utils/Kconfig) 会 select POSIX_MQUEUE，defconfig 写 n 无效；
         # 直接在源码层让 mq_init_ns() 空操作，切断 mqueue_mount->mount_ns->sget_userns BUG 路径。
-        awk '/^int mq_init_ns\(struct ipc_namespace \*ns\)/{print; print "{"; print "\\treturn 0; /* DS_IPC_FIX: avoid 4.4 sget_userns BUG on ipc ns unshare */"; getline; next} {print}' ipc/mqueue.c > ipc/mqueue.c.new && mv ipc/mqueue.c.new ipc/mqueue.c
+        awk '/^int mq_init_ns\(struct ipc_namespace \*ns\)/{print; print "{"; print "return 0; /* DS_IPC_FIX: avoid 4.4 sget_userns BUG on ipc ns unshare */"; getline; next} {print}' ipc/mqueue.c > ipc/mqueue.c.new && mv ipc/mqueue.c.new ipc/mqueue.c
         echo "mq_init_ns patched"
         grep -A4 'int mq_init_ns' ipc/mqueue.c | head -5
           
