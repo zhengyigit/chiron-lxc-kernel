@@ -125,8 +125,11 @@ jobs:
         # 4. swap limit (remove Docker 'No swap limit support' warning)
         sed -i '/CONFIG_MEMCG_SWAP/d' $D; echo "CONFIG_MEMCG_SWAP=y" >> $D
         sed -i '/CONFIG_MEMCG_SWAP_ENABLED/d' $D; echo "CONFIG_MEMCG_SWAP_ENABLED=y" >> $D
+        # 5. IPv6 NAT (Droidspaces --net=nat IPv6 egress; auto-selects NF_NAT_IPV6/NETFILTER_XT_NAT/NF_NAT_MASQUERADE_IPV6)
+        sed -i '/CONFIG_IP6_NF_NAT/d' $D; echo "CONFIG_IP6_NF_NAT=y" >> $D
+        sed -i '/CONFIG_IP6_NF_TARGET_MASQUERADE/d' $D; echo "CONFIG_IP6_NF_TARGET_MASQUERADE=y" >> $D
         echo "=== appended configs ==="
-        tail -20 $D
+        tail -24 $D
         if [ ${{ env.ADD_KPROBES_CONFIG }} = true ]; then
             echo "CONFIG_MODULES=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
             echo "CONFIG_KPROBES=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
