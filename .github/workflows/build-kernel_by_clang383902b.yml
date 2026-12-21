@@ -128,8 +128,13 @@ jobs:
         # 5. IPv6 NAT (Droidspaces --net=nat IPv6 egress; auto-selects NF_NAT_IPV6/NETFILTER_XT_NAT/NF_NAT_MASQUERADE_IPV6)
         sed -i '/CONFIG_IP6_NF_NAT/d' $D; echo "CONFIG_IP6_NF_NAT=y" >> $D
         sed -i '/CONFIG_IP6_NF_TARGET_MASQUERADE/d' $D; echo "CONFIG_IP6_NF_TARGET_MASQUERADE=y" >> $D
+        # 6. FIX 4.4 sget_userns BUG: Droidspaces unshare(CLONE_NEWIPC) -> mq_init_ns -> kern_mount_data(mqueue)
+        #    -> mqueue_mount -> mount_ns -> sget_userns BUG -> kernel panic bootloop.
+        #    Disable POSIX mqueue so mq_init_ns() becomes a no-op stub; IPC_NS stays=y (depends on SYSVIPC || POSIX_MQUEUE).
+        sed -i '/CONFIG_POSIX_MQUEUE/d' $D; echo "CONFIG_POSIX_MQUEUE=n" >> $D
+        sed -i '/CONFIG_POSIX_MQUEUE_SYSCTL/d' $D; echo "CONFIG_POSIX_MQUEUE_SYSCTL=n" >> $D
         echo "=== appended configs ==="
-        tail -24 $D
+        tail -28 $D
         if [ ${{ env.ADD_KPROBES_CONFIG }} = true ]; then
             echo "CONFIG_MODULES=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
             echo "CONFIG_KPROBES=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
