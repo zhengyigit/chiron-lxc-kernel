@@ -109,16 +109,6 @@ jobs:
         curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s ${{ env.KERNELSU_TAG }}
         echo "UPLOADNAME=-KernelSU" >> $GITHUB_ENV
 
-    - name: Inject original full config (fix missing drivers)
-      run: |
-        cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
-        cp $GITHUB_WORKSPACE/boot/chiron_lxc_full_defconfig arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
-        echo "Injected full config: $(wc -l < arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}) lines"
-        git apply $GITHUB_WORKSPACE/boot/msm_actuator_ois.patch
-        echo "Applied msm_actuator OIS #ifdef fix"
-        git apply $GITHUB_WORKSPACE/boot/tfa98xx_spkid.patch || echo "tfa98xx patch skip (maybe already applied)"
-        echo "Applied tfa98xx spk-id fix"
-
     - name: Setup Configuration for Kernel
       run: |
         cd $GITHUB_WORKSPACE/kernel_workspace/android-kernel
@@ -157,8 +147,8 @@ jobs:
         sed -i '/CONFIG_ANDROID_PARANOID_NETWORK/d' arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
         echo "# CONFIG_ANDROID_PARANOID_NETWORK is not set" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
           
-        #sed -i '/CONFIG_LOCALVERSION/d' arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
-        #echo 'CONFIG_LOCALVERSION="-LXC-KernelSU-support_Pdx"' >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
+        sed -i '/CONFIG_LOCALVERSION/d' arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
+        echo 'CONFIG_LOCALVERSION="-cip112-perf"' >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
           
         chmod +x $GITHUB_WORKSPACE/kernel_workspace/android-kernel/utils/runcpatch.sh
         if [ -f $GITHUB_WORKSPACE/kernel_workspace/android-kernel/kernel/cgroup/cgroup.c ]; then
