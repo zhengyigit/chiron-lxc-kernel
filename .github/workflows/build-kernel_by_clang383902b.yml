@@ -174,34 +174,16 @@ jobs:
         echo 'CONFIG_LOCALVERSION="-mix2"' >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
         # 去掉 -g<hash>-dirty 后缀，让内核名精简为 4.4.302-mix2
         echo "CONFIG_LOCALVERSION_AUTO=n" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
-        python3 - <<'PYEOF'
-p = 'scripts/setlocalversion'
-s = open(p).read()
-# 让 scm_version 恒返回空，彻底去掉 -g<hash>-dirty 后缀
-import re
-s = re.sub(r'scm_version\(\)\s*\{.*?\n\}', 'scm_version() { echo ""; }', s, count=1, flags=re.S)
-open(p, 'w').write(s)
-print('setlocalversion patched: scm_version -> empty')
-PYEOF
+        # 用 awk 把 scm_version 函数体替换为 echo 空串（避免 heredoc 破坏 YAML）
+        awk '/^scm_version\(\)/{print "scm_version() { echo \"\"; }"; skip=1; next} skip && /^\}/{skip=0; next} !skip{print}' scripts/setlocalversion > scripts/setlocalversion.new && mv scripts/setlocalversion.new scripts/setlocalversion
+        echo "setlocalversion patched"
 
         # ===== 根治 4.4 sget_userns BUG（Droidspaces unshare IPC ns 触发 kernel panic）=====
         # CONFIG_DOCKER (utils/Kconfig) 会 select POSIX_MQUEUE，defconfig 写 n 无效；
         # 直接在源码层让 mq_init_ns() 空操作，切断 mqueue_mount->mount_ns->sget_userns BUG 路径。
-        python3 - <<'PYEOF'
-import re
-p = 'ipc/mqueue.c'
-s = open(p).read()
-pat = re.compile(r'(int mq_init_ns\(struct ipc_namespace \*ns\)\s*\{\s*\n)', re.M)
-m = pat.search(s)
-if not m:
-    raise SystemExit('PATCH FAILED: mq_init_ns not found')
-if 'return 0; /* DS_IPC_FIX */' in s:
-    print('PATCH ALREADY APPLIED')
-else:
-    s = s[:m.end(1)] + '\treturn 0; /* DS_IPC_FIX: avoid 4.4 sget_userns BUG on ipc ns unshare */\n' + s[m.end(1):]
-    open(p, 'w').write(s)
-    print('PATCH OK: mq_init_ns returns 0')
-PYEOF
+        awk '/^int mq_init_ns\(struct ipc_namespace \*ns\)/{print; print "{"; print "\\treturn 0; /* DS_IPC_FIX: avoid 4.4 sget_userns BUG on ipc ns unshare */"; getline; next} {print}' ipc/mqueue.c > ipc/mqueue.c.new && mv ipc/mqueue.c.new ipc/mqueue.c
+        echo "mq_init_ns patched"
+        grep -A4 'int mq_init_ns' ipc/mqueue.c | head -5
           
         chmod +x $GITHUB_WORKSPACE/kernel_workspace/android-kernel/utils/runcpatch.sh
         if [ -f $GITHUB_WORKSPACE/kernel_workspace/android-kernel/kernel/cgroup/cgroup.c ]; then
