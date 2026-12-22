@@ -128,11 +128,11 @@ jobs:
         # 5. IPv6 NAT (Droidspaces --net=nat IPv6 egress; auto-selects NF_NAT_IPV6/NETFILTER_XT_NAT/NF_NAT_MASQUERADE_IPV6)
         sed -i '/CONFIG_IP6_NF_NAT/d' $D; echo "CONFIG_IP6_NF_NAT=y" >> $D
         sed -i '/CONFIG_IP6_NF_TARGET_MASQUERADE/d' $D; echo "CONFIG_IP6_NF_TARGET_MASQUERADE=y" >> $D
-        # 6. FIX 4.4 sget_userns BUG: Droidspaces unshare(CLONE_NEWIPC) -> mq_init_ns -> kern_mount_data(mqueue)
-        #    -> mqueue_mount -> mount_ns -> sget_userns BUG -> kernel panic bootloop.
-        #    Disable POSIX mqueue so mq_init_ns() becomes a no-op stub; IPC_NS stays=y (depends on SYSVIPC || POSIX_MQUEUE).
-        sed -i '/CONFIG_POSIX_MQUEUE/d' $D; echo "CONFIG_POSIX_MQUEUE=n" >> $D
-        sed -i '/CONFIG_POSIX_MQUEUE_SYSCTL/d' $D; echo "CONFIG_POSIX_MQUEUE_SYSCTL=n" >> $D
+        # 6. POSIX MQUEUE: keep enabled. The 4.4 sget_userns panic is FIXED at source
+        #    in Setup LXC by applying the upstream create_ipc_ns() user_ns ordering fix
+        #    (ns->user_ns set before mq_init_ns). No need to disable mqueue anymore.
+        sed -i '/CONFIG_POSIX_MQUEUE/d' $D; echo "CONFIG_POSIX_MQUEUE=y" >> $D
+        sed -i '/CONFIG_POSIX_MQUEUE_SYSCTL/d' $D; echo "CONFIG_POSIX_MQUEUE_SYSCTL=y" >> $D
         echo "=== appended configs ==="
         tail -28 $D
         if [ ${{ env.ADD_KPROBES_CONFIG }} = true ]; then
@@ -165,17 +165,15 @@ jobs:
         git clone https://github.com/tomxi1997/lxc-docker-support-for-android.git utils
         echo 'source "utils/Kconfig"' >> "Kconfig"
 
-        # ===== 根治 4.4 IPC namespace panic（最干净方案）=====
-        # CONFIG_DOCKER (utils/Kconfig:61) 有 `select POSIX_MQUEUE`，会强制覆盖 defconfig
-        # 里的 `CONFIG_POSIX_MQUEUE=n`，导致 mq_init_ns()->kern_mount_data->sget_userns BUG。
-        # 直接删掉这条 select，让 POSIX_MQUEUE 真正为 n。此时内核走自带的空 stub：
-        #   - mq_init_ns()  = return 0        (ipc_namespace.h:112)
-        #   - mq_clear_sbinfo()/mq_put_mnt() = 空函数 (ipc/util.h:28-29)
-        #   - mq_lock 仍无条件定义 (ipc/msgutil.c:25)，put_ipc_ns 调用均安全
-        # 整条 mqueue 挂载/销毁路径消失，零野指针、零手工补丁。
-        sed -i '/select POSIX_MQUEUE/d' utils/Kconfig
-        echo "=== utils/Kconfig POSIX_MQUEUE after fix ==="
-        grep -n POSIX_MQUEUE utils/Kconfig || echo "no POSIX_MQUEUE select left"
+        # ===== 根治 4.4 IPC namespace panic（upstream 正解）=====
+        # 根因：create_ipc_ns() 在 mq_init_ns() 之后才设置 ns->user_ns，
+        # 导致 mqueue_mount() 读 ns->user_ns==NULL → sget_userns()/alloc_super()
+        # get_user_ns(NULL) → NULL 解引用 → kernel BUG 96000021（Docker 建 ipc ns 必崩）。
+        # 修复：把 ns->user_ns = get_user_ns(user_ns) 提前到 mq_init_ns() 之前
+        # （与 upstream v4.9+ 一致，CVE-2016-4482 / Launchpad #1582378）。
+        # 保留 utils/Kconfig 的 select POSIX_MQUEUE，让 mqueue 功能完整启用。
+        echo "=== utils/Kconfig POSIX_MQUEUE (kept enabled) ==="
+        grep -n POSIX_MQUEUE utils/Kconfig || echo "no POSIX_MQUEUE select (defconfig=y still applies)"
 
         echo "CONFIG_DOCKER=y" >> arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }}
 
@@ -190,15 +188,19 @@ jobs:
         awk '/^scm_version\(\)/{print "scm_version() { echo \"\"; }"; skip=1; next} skip && /^\}/{skip=0; next} !skip{print}' scripts/setlocalversion > scripts/setlocalversion.new && mv scripts/setlocalversion.new scripts/setlocalversion
         echo "setlocalversion patched"
 
-        # ===== 验证 POSIX_MQUEUE 关闭方案（源码保持原生，无手工补丁）=====
-        # 依赖上面 utils/Kconfig 删除 select POSIX_MQUEUE，配合 Setup Configuration
-        # 段 defconfig 的 CONFIG_POSIX_MQUEUE=n。若 select 已删，走内核原生 stub。
-        echo "=== POSIX_MQUEUE config in defconfig ==="
+        # ===== 应用 upstream sget_userns BUG 根治补丁 =====
+        # 把 create_ipc_ns() 的 ns->user_ns 赋值提前到 mq_init_ns() 之前
+        echo "=== apply upstream ipc userns fix ==="
+        echo "IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwojIFVwc3RyZWFtIGZpeCBmb3IgNC40IG1xdWV1ZSArIHVzZXJucyBwYW5pYyAoQ1ZFLTIwMTYtNDQ4MiAvIExhdW5jaHBhZCAjMTU4MjM3OCk6CiMgY3JlYXRlX2lwY19ucygpIG11c3Qgc2V0IG5zLT51c2VyX25zIEJFRk9SRSBjYWxsaW5nIG1xX2luaXRfbnMoKSwgb3RoZXJ3aXNlCiMgbXF1ZXVlX21vdW50KCkgcmVhZHMgbnMtPnVzZXJfbnMgPT0gTlVMTCBhbmQgc2dldF91c2VybnMoKS9hbGxvY19zdXBlcigpIGRvZXMKIyBnZXRfdXNlcl9ucyhOVUxMKSAtPiBOVUxMIGRlcmVmIC0+IGtlcm5lbCBCVUcgKE9vcHMgOTYwMDAwMjEpIG9uIERvY2tlciBpcGMgbnMgY3JlYXRpb24uCmltcG9ydCBzeXMsIGlvCgpwID0gJ2lwYy9uYW1lc3BhY2UuYycKcyA9IGlvLm9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JywgZXJyb3JzPSdzdXJyb2dhdGVlc2NhcGUnKS5yZWFkKCkKCk1BUksgPSAnLyogV0IyQVBJX0lQQ19VU0VSTlNfRklYICovJwppZiBNQVJLIGluIHM6CiAgICBwcmludCgnQUxSRUFEWV9QQVRDSEVEJykKICAgIHN5cy5leGl0KDApCgpvbGQgPSAnJydcdGF0b21pY19zZXQoJm5zLT5jb3VudCwgMSk7Clx0ZXJyID0gbXFfaW5pdF9ucyhucyk7Clx0aWYgKGVycikgewpcdFx0bnNfZnJlZV9pbnVtKCZucy0+bnMpOwpcdFx0a2ZyZWUobnMpOwpcdFx0cmV0dXJuIEVSUl9QVFIoZXJyKTsKXHR9Clx0YXRvbWljX2luYygmbnJfaXBjX25zKTsKClx0c2VtX2luaXRfbnMobnMpOwpcdG1zZ19pbml0X25zKG5zKTsKXHRzaG1faW5pdF9ucyhucyk7CgpcdG5zLT51c2VyX25zID0gZ2V0X3VzZXJfbnModXNlcl9ucyk7CgpcdHJldHVybiBuczsnJycKCm5ldyA9ICcnJ1x0YXRvbWljX3NldCgmbnMtPmNvdW50LCAxKTsKXHRucy0+dXNlcl9ucyA9IGdldF91c2VyX25zKHVzZXJfbnMpOyAnJycgKyBNQVJLICsgJycnClx0ZXJyID0gbXFfaW5pdF9ucyhucyk7Clx0aWYgKGVycikgewpcdFx0cHV0X3VzZXJfbnMobnMtPnVzZXJfbnMpOwpcdFx0bnNfZnJlZV9pbnVtKCZucy0+bnMpOwpcdFx0a2ZyZWUobnMpOwpcdFx0cmV0dXJuIEVSUl9QVFIoZXJyKTsKXHR9Clx0YXRvbWljX2luYygmbnJfaXBjX25zKTsKClx0c2VtX2luaXRfbnMobnMpOwpcdG1zZ19pbml0X25zKG5zKTsKXHRzaG1faW5pdF9ucyhucyk7CgpcdHJldHVybiBuczsnJycKCmlmIG9sZCBub3QgaW4gczoKICAgIHByaW50KCdQQVRDSCBGQUlMRUQ6IHBhdHRlcm4gbm90IGZvdW5kJykKICAgIHN5cy5leGl0KDEpCgpzID0gcy5yZXBsYWNlKG9sZCwgbmV3LCAxKQppby5vcGVuKHAsICd3JywgZW5jb2Rpbmc9J3V0Zi04JywgZXJyb3JzPSdzdXJyb2dhdGVlc2NhcGUnKS53cml0ZShzKQpwcmludCgnUEFUQ0ggT0s6IG5zLT51c2VyX25zIHNldCBiZWZvcmUgbXFfaW5pdF9ucycpCg==" | base64 -d > /tmp/fix_ipc_userns.py
+        python3 /tmp/fix_ipc_userns.py
+        if ! grep -q WB2API_IPC_USERNS_FIX ipc/namespace.c; then
+            echo "FATAL: ipc userns fix failed to apply"
+            exit 1
+        fi
+        echo "=== verify fixed create_ipc_ns order ==="
+        grep -n -A2 -B1 WB2API_IPC_USERNS_FIX ipc/namespace.c
+        echo "=== POSIX_MQUEUE config in defconfig (must be y) ==="
         grep -n POSIX_MQUEUE arch/${{ env.ARCH }}/configs/${{ env.KERNEL_CONFIG }} || true
-        echo "=== mqueue native stub paths (no patch needed) ==="
-        grep -n 'static inline int mq_init_ns' include/linux/ipc_namespace.h
-        grep -n 'static inline void mq_clear_sbinfo\|static inline void mq_put_mnt' ipc/util.h
-        grep -n 'DEFINE_SPINLOCK(mq_lock)' ipc/msgutil.c
           
         chmod +x $GITHUB_WORKSPACE/kernel_workspace/android-kernel/utils/runcpatch.sh
         if [ -f $GITHUB_WORKSPACE/kernel_workspace/android-kernel/kernel/cgroup/cgroup.c ]; then
